@@ -153,6 +153,12 @@ try {
   for (const f of readdirSync(root).filter((f) => f.startsWith(".env.")))
     copyFileSync(path.join(root, f), path.join(project, f));
 
+  const { scripts = {} } = JSON.parse(readFileSync(path.join(project, "package.json"), "utf8")) as {
+    scripts?: Record<string, string>;
+  };
+  if (scripts.i18n) run("bun", ["run", "i18n"], project);
+  if (existsSync(path.join(project, "node_modules", "test-runner", "cli", "config-types.ts")))
+    run("vpx", ["node_modules/test-runner/cli/config-types.ts", "."], project);
   run("bun", ["run", script], project);
   const out = path.join(project, outName);
   if (which === "cf") {
