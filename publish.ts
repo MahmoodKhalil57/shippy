@@ -57,8 +57,11 @@ const tag = `${branch}-${short}`;
 if (git(["rev-parse", "--verify", "--quiet", `refs/tags/${tag}`], { allowFail: true })) {
   console.log(`${short} is already built (tag ${tag}).`);
   if (push) {
-    git(["push", "origin", `refs/heads/${branch}:refs/heads/${branch}`, `refs/tags/${tag}:refs/tags/${tag}`]);
-    console.log(`origin has ${branch} and ${tag}.`);
+    git(["push", "origin", `refs/tags/${tag}:refs/tags/${tag}`]);
+    // Refused when origin's branch has moved on (e.g. PR previews on top): it already has a build.
+    const pushed =
+      spawnSync("git", ["push", "origin", `refs/heads/${branch}:refs/heads/${branch}`], { cwd: root }).status === 0;
+    console.log(pushed ? `origin has ${branch} and ${tag}.` : `origin has ${tag}; its ${branch} has moved on, left as is.`);
   }
   process.exit(0);
 }
@@ -189,15 +192,24 @@ try {
 
   const env = { ...process.env, GIT_INDEX_FILE: index };
   git(["--git-dir", absGitDir, "--work-tree", out, "add", "--all", "--force", "."], { env });
+  // Build on origin's branch, not a possibly stale local one: PR previews are pushed to it from
+  // elsewhere (a project's .claude/issue-agent/preview.sh), and they live in previews/. Keep them,
+  // and .github/ (the branch's own Pages deploy workflow).
+  git(["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { allowFail: true });
+  const parent =
+    git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { allowFail: true }) ||
+    git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { allowFail: true });
+  for (const keep of ["previews", ".github"])
+    if (parent && git(["ls-tree", parent, keep], { allowFail: true }))
+      git(["--git-dir", absGitDir, "read-tree", `--prefix=${keep}/`, `${parent}:${keep}`], { env });
   const outTree = git(["--git-dir", absGitDir, "write-tree"], { env });
-  const parent = git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { allowFail: true });
   const message = `${which} build of ${source}`;
   const commit =
     parent && git(["rev-parse", `${parent}^{tree}`]) === outTree
       ? parent
       : git(["commit-tree", outTree, ...(parent ? ["-p", parent] : []), "-m", message]);
   if (commit !== parent)
-    git(["update-ref", "-m", `publish: ${message}`, `refs/heads/${branch}`, commit, parent || "0".repeat(40)]);
+    git(["update-ref", "-m", `publish: ${message}`, `refs/heads/${branch}`, commit]);
   git(["tag", tag, commit]);
   console.log(
     commit === parent
