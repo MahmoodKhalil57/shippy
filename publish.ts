@@ -16,8 +16,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 const TARGETS = {
-  mock: { script: "mock:build", out: "mock", branch: "mock-build" },
-  cf: { script: "cf:build", out: "dist", branch: "cf-build" },
+  // workflow: a file in the project that becomes the build branch's .github/workflows/pages.yml
+  // (GitHub runs a branch's workflows from that branch's own files).
+  mock: { script: "mock:build", out: "mock", branch: "mock-build", workflow: ".github/pages-deploy.yml" },
+  cf: { script: "cf:build", out: "dist", branch: "cf-build", workflow: undefined },
 } as const;
 const SIBLINGS: Record<string, string> = {
   "saastemlycrm-design-system": "packages/saastemlycrm-design-system",
@@ -33,7 +35,7 @@ if (which !== "mock" && which !== "cf") {
   process.exit(2);
 }
 const push = !process.argv.includes("--no-push");
-const { script, out: outName, branch } = TARGETS[which];
+const { script, out: outName, branch, workflow } = TARGETS[which];
 const root = process.cwd();
 const PROJECT = (JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as { name: string }).name;
 
@@ -193,15 +195,21 @@ try {
   const env = { ...process.env, GIT_INDEX_FILE: index };
   git(["--git-dir", absGitDir, "--work-tree", out, "add", "--all", "--force", "."], { env });
   // Build on origin's branch, not a possibly stale local one: PR previews are pushed to it from
-  // elsewhere (a project's .claude/issue-agent/preview.sh), and they live in previews/. Keep them,
-  // and .github/ (the branch's own Pages deploy workflow).
+  // elsewhere (a project's .claude/issue-agent/preview.sh), and they live in previews/. Keep them.
   git(["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { allowFail: true });
   const parent =
     git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { allowFail: true }) ||
     git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { allowFail: true });
-  for (const keep of ["previews", ".github"])
-    if (parent && git(["ls-tree", parent, keep], { allowFail: true }))
-      git(["--git-dir", absGitDir, "read-tree", `--prefix=${keep}/`, `${parent}:${keep}`], { env });
+  if (parent && git(["ls-tree", parent, "previews"], { allowFail: true }))
+    git(["--git-dir", absGitDir, "read-tree", "--prefix=previews/", `${parent}:previews`], { env });
+  // The deploy workflow comes fresh from the commit being built, so the project's copy is the truth.
+  const workflowFile = workflow && path.join(project, workflow);
+  if (workflowFile && existsSync(workflowFile)) {
+    const blob = git(["--git-dir", absGitDir, "hash-object", "-w", workflowFile]);
+    git(["--git-dir", absGitDir, "update-index", "--add", "--cacheinfo", `100644,${blob},.github/workflows/pages.yml`], {
+      env,
+    });
+  }
   const outTree = git(["--git-dir", absGitDir, "write-tree"], { env });
   const message = `${which} build of ${source}`;
   const commit =
