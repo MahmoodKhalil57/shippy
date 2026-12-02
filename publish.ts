@@ -193,13 +193,15 @@ try {
   const env = { ...process.env, GIT_INDEX_FILE: index };
   git(["--git-dir", absGitDir, "--work-tree", out, "add", "--all", "--force", "."], { env });
   // Build on origin's branch, not a possibly stale local one: PR previews are pushed to it from
-  // elsewhere (a project's .claude/issue-agent/preview.sh), and they live in previews/. Keep them.
+  // elsewhere (a project's .claude/issue-agent/preview.sh), and they live in previews/. Keep them,
+  // and .github/ (the branch's own Pages deploy workflow).
   git(["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { allowFail: true });
   const parent =
     git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { allowFail: true }) ||
     git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { allowFail: true });
-  if (parent && git(["ls-tree", parent, "previews"], { allowFail: true }))
-    git(["--git-dir", absGitDir, "read-tree", "--prefix=previews/", `${parent}:previews`], { env });
+  for (const keep of ["previews", ".github"])
+    if (parent && git(["ls-tree", parent, keep], { allowFail: true }))
+      git(["--git-dir", absGitDir, "read-tree", `--prefix=${keep}/`, `${parent}:${keep}`], { env });
   const outTree = git(["--git-dir", absGitDir, "write-tree"], { env });
   const message = `${which} build of ${source}`;
   const commit =
